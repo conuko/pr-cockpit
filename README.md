@@ -115,6 +115,21 @@ Almost everything is in **Settings**. These environment variables are read at st
 | Claude reviews or chat fail at once on Linux | Install `bubblewrap` and `socat`. If that does not help, see [sandbox setup](https://code.claude.com/docs/en/sandbox-setup): Ubuntu 24.04 and newer can block it. |
 | "Port 4317 is already in use" | A server is still running. Stop it, or set `COCKPIT_PORT` if another program uses the port. |
 
+## Tech stack
+
+Everything is written in [TypeScript](https://www.typescriptlang.org).
+
+| Part | Built with |
+|---|---|
+| Server | [Node](https://nodejs.org) 24, which runs the TypeScript without a build step, and [Hono](https://hono.dev) 5 |
+| Database | SQLite, through the `node:sqlite` module that comes with Node |
+| GitHub | [Octokit](https://github.com/octokit) for the GraphQL and REST APIs, with the login of the GitHub CLI |
+| Claude | The [Claude Code](https://code.claude.com/docs) CLI on your computer. [Zod](https://zod.dev) checks its answers. |
+| Web app | [React](https://react.dev) 19, [Vite](https://vite.dev) 8 and [TanStack Query](https://tanstack.com/query) 5 |
+| Look | [Tailwind CSS](https://tailwindcss.com) 4, with colors and icons from GitHub's [Primer](https://primer.style) |
+| Code and text | [Shiki](https://shiki.style) highlights code, [react-markdown](https://github.com/remarkjs/react-markdown) and [DOMPurify](https://github.com/cure53/DOMPurify) show comments safely |
+| Tests | [Vitest](https://vitest.dev) 5 |
+
 ## Development
 
 ```bash
@@ -135,11 +150,11 @@ The tests need no network and no login.
 
 | Folder | What is in it |
 |---|---|
-| `server/` | The API: Hono on Node, which runs the TypeScript directly, and SQLite. `github/` talks to GitHub, `claude/` runs the CLI. |
-| `web/` | The web app: React, Vite and Tailwind. |
+| `server/` | The API and the database. `github/` talks to GitHub, `claude/` runs the CLI. |
+| `web/` | The web app. |
 | `shared/` | Types and helpers for both. |
 | `demo/` | The made-up GitHub and Claude behind `pnpm demo`. The pictures here come from it. |
-| `tests/` | Vitest. |
+| `tests/` | Unit and route tests. |
 
 ## License
 
