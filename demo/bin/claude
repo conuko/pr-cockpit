@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+// Stands in for the Claude Code CLI in the demo: same flags and stream-json output, answers from
+// demo/answers.ts. It reads nothing and reaches nothing.
+import { setTimeout as sleep } from 'node:timers/promises';
+import { CHAT, CI, rereview, SUMMARY } from '../answers.ts';
+
+const args = process.argv.slice(2);
+const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+
+if (args[0] === '--version') {
+  console.log('demo');
+  process.exit(0);
+}
+if (args[0] === 'auth') {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'demo' }));
+  process.exit(0);
+}
+
+process.stdin.setEncoding('utf8');
+
+if (args.includes('--input-format')) {
+  // The model list. No answer makes the app use its built-in one.
+  process.exit(0);
+}
+
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+
+const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const model = flag('--model') || 'claude-sonnet-5-6';
+const session_id = flag('--session-id') ?? flag('--resume') ?? crypto.randomUUID();
+const schema = flag('--json-schema') ?? '';
+const say = (content) => out({ type: 'assistant', parent_tool_use_id: null, message: { content: [content] } });
+
+out({ type: 'system', subtype: 'init', session_id, model });
+await sleep(700);
+
+if (!schema) {
+  say({ type: 'tool_use', name: 'Read', input: { file_path: 'src/checkout/checkout.ts' } });
+  await sleep(1200);
+  for (const word of CHAT.split(/(?<= )/)) {
+    out({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', delta: { type: 'text_delta', text: word } } });
+    await sleep(12);
+  }
+  say({ type: 'text', text: CHAT });
+}
+
+const threads = [...prompt.matchAll(/### thread (\S+)/g)].map((m) => m[1]);
+const structured_output = schema.includes('oneLiner') ? SUMMARY : schema.includes('whatChanged') ? rereview(threads) : schema.includes('caused_by_pr') ? CI : undefined;
+if (schema) await sleep(2500);
+
+out({ type: 'result', subtype: 'success', is_error: false, result: schema ? 'ok' : CHAT, structured_output, session_id, duration_ms: 4200, total_cost_usd: 0.031 });
