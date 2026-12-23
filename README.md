@@ -4,6 +4,8 @@ Review GitHub pull requests from one place on your own computer, with Claude to 
 
 PR Cockpit sorts every open pull request by what it needs from you: a first review, a re-review, or nothing. You read the diff, comment, reply, resolve and submit right there. Claude can summarize a change, check whether your comments were addressed, review the code and explain a failed check. It never posts or merges anything for you.
 
+> **This is a beta.** The features below are complete and tested, but few people have used them so far. If something breaks, please [open an issue](https://github.com/conuko/pr-cockpit/issues).
+
 ![The inbox, with pull requests grouped by what they need: pinned, re-review and needs your review](docs/images/inbox.webp)
 
 ## Try it without an account
