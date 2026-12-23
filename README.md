@@ -140,3 +140,7 @@ The tests need no network and no login.
 | `shared/` | Types and helpers for both. |
 | `demo/` | The made-up GitHub and Claude behind `pnpm demo`. The pictures here come from it. |
 | `tests/` | Vitest. |
+
+## License
+
+[MIT](LICENSE)
