@@ -10,7 +10,9 @@ import { parseClaudeChoice, type ClaudeChoice, type ClaudeFeature } from '../sha
 import { findAccountFor, listAccounts } from './github/client.ts';
 import { getInbox, forgetRepo, getRawPr } from './github/inbox.ts';
 import { getHistory } from './github/history.ts';
+import { pollNow } from './poll.ts';
 import { setTriage, type TriagePatch } from './triage.ts';
+import { autoStatus, resetAutoPause } from './claude/auto.ts';
 import { listCiAnalyses, startCiAnalysis } from './claude/ci.ts';
 import { spendReport } from './claude/spend.ts';
 import { getAnchors, getDiff, getFileLines, getJobLogTail, getPrDetail } from './github/pr.ts';
@@ -143,7 +145,14 @@ api.get('/health', (c) => c.json({ ok: true, time: nowIso() }));
 api.get('/settings', (c) => c.json(getSettings()));
 api.put('/settings', async (c) => {
   try {
-    return c.json(saveSettings(await body<Partial<Settings>>(c)));
+    const patch = await body<Partial<Settings>>(c);
+    const before = getSettings();
+    const saved = saveSettings(patch);
+    if (saved.autoReview && (!before.autoReview || saved.autoDailyLimitUsd !== before.autoDailyLimitUsd)) {
+      resetAutoPause();
+      pollNow();
+    }
+    return c.json(saved);
   } catch (err) {
     return c.json({ error: (err as Error).message }, 400);
   }
@@ -328,13 +337,14 @@ pr.post('/submit', async (c) => {
 pr.get('/claude', (c) => {
   const { repo, number } = prKey(c);
   const runs = listRuns(repo, number);
-  const lastReview = runs.find((r) => r.kind === 'review' && (r.status === 'done' || r.status === 'running'));
+  // The findings of the last finished review stay until the next one is done.
+  const lastReview = runs.find((r) => r.kind === 'review' && r.status === 'done');
   return c.json({
     runs,
     activeReview: activeReview(repo, number),
     summary: latestSummary(repo, number, 'summary'),
     rereview: latestSummary(repo, number, 'rereview'),
-    findings: lastReview && lastReview.status === 'done' ? listFindings(lastReview.id) : [],
+    findings: lastReview ? listFindings(lastReview.id) : [],
     findingsRun: lastReview ?? null,
     ci: listCiAnalyses(repo, number),
   });
@@ -440,6 +450,7 @@ api.post('/findings/:id/status', async (c) => {
 });
 
 // ---- Claude runs ----
+api.get('/claude/auto', async (c) => c.json(await autoStatus()));
 api.get('/claude/spend', (c) => {
   const days = Number(c.req.query('days') ?? 30);
   if (!Number.isInteger(days) || days < 1 || days > 366) return c.json({ error: 'days must be 1 to 366' }, 400);

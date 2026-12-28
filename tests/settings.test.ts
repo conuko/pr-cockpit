@@ -14,6 +14,11 @@ describe('saveSettings', () => {
     expect(() => saveSettings({ projectRoots: ['/tmp', 42 as unknown as string] })).toThrow(/projectRoots/);
   });
 
+  it('keeps automatic reviews off until they are turned on, and refuses a day without a limit', () => {
+    expect(getSettings().autoReview).toBe(false);
+    expect(() => saveSettings({ autoDailyLimitUsd: 0 })).toThrow(/autoDailyLimitUsd/);
+  });
+
   it('saves values inside the allowed range', () => {
     expect(saveSettings({ pollSeconds: 120, recentDays: 30 })).toMatchObject({ pollSeconds: 120, recentDays: 30 });
   });

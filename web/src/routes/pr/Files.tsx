@@ -16,7 +16,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isAnchorable } from '../../../../shared/diff';
-import type { DiffFile } from '../../../../shared/types';
+import type { DiffFile, Finding } from '../../../../shared/types';
 import { DiffView, type FileItems, type Selection, type Side } from '../../components/DiffView';
 import { cx, ErrorBanner, Spinner } from '../../components/ui';
 import { api, ApiError } from '../../lib/api';
@@ -75,6 +75,7 @@ export function Files() {
   }
   const [filter, setFilter] = useState('');
   const [showFindings, setShowFindings] = useState(true);
+  const [showMinor, setShowMinor] = useState(() => localStorage.getItem('cockpit.minorFindings') === '1');
 
   const viewedState = useMemo(() => new Map(detail.files.map((f) => [f.path, f.viewerViewedState === 'VIEWED'])), [detail.files]);
   const isViewed = useCallback((path: string) => viewedOverride[path] ?? viewedState.get(path) ?? false, [viewedOverride, viewedState]);
@@ -116,6 +117,11 @@ export function Files() {
     return m;
   }, [diff.data, canCommentFor]);
 
+  // Deep link: ?file=…&line=…&side=…
+  const targetFile = query.get('file');
+  const targetLine = Number(query.get('line')) || null;
+  const targetSide = (query.get('side') as Side) || 'RIGHT';
+
   const itemsByPath = useMemo(() => {
     const m = new Map<string, FileItems>();
     if (!placeable) return m;
@@ -125,9 +131,11 @@ export function Files() {
     };
     for (const t of detail.threads) get(t.path).threads.push(t);
     for (const d of drafts) if (d.path) get(d.path).drafts.push(d);
-    if (showFindings) for (const f of findings) if (f.path && f.status === 'open') get(f.path).findings.push(f);
+    // Minor findings stay off the diff until asked for, or when a link leads to one.
+    const wanted = (f: Finding) => f.severity !== 'P3' || showMinor || (f.path === targetFile && f.line === targetLine);
+    if (showFindings) for (const f of findings) if (f.path && f.status === 'open' && wanted(f)) get(f.path).findings.push(f);
     return m;
-  }, [detail.threads, drafts, findings, placeable, showFindings]);
+  }, [detail.threads, drafts, findings, placeable, showFindings, showMinor, targetFile, targetLine]);
 
   const files = diff.data?.files ?? [];
   const shown = useMemo(() => (filter ? files.filter((f) => f.path.toLowerCase().includes(filter.toLowerCase())) : files), [files, filter]);
@@ -139,10 +147,6 @@ export function Files() {
   );
   const changedCount = files.filter((f) => changedSinceViewed(f.path)).length;
 
-  // Deep link: ?file=…&line=…&side=…
-  const targetFile = query.get('file');
-  const targetLine = Number(query.get('line')) || null;
-  const targetSide = (query.get('side') as Side) || 'RIGHT';
   useEffect(() => {
     if (!targetFile || !files.length) return;
     const idx = files.findIndex((f) => f.path === targetFile);
@@ -201,7 +205,8 @@ export function Files() {
     });
 
   const sinceCount = detail.commits.filter((c) => c.sinceMyReview && !c.isMerge).length;
-  const openFindings = findings.filter((f) => f.status === 'open').length;
+  const minorFindings = findings.filter((f) => f.status === 'open' && f.severity === 'P3').length;
+  const openFindings = findings.filter((f) => f.status === 'open').length - minorFindings;
 
   return (
     <div className="px-4">
@@ -248,6 +253,20 @@ export function Files() {
               <label className="inline-flex items-center gap-1.5 text-claude cursor-pointer">
                 <input type="checkbox" checked={showFindings} onChange={(e) => setShowFindings(e.target.checked)} />
                 <SparkleFillIcon size={12} /> {openFindings} {openFindings === 1 ? 'finding' : 'findings'}
+              </label>
+            )}
+            {minorFindings > 0 && (
+              <label className="inline-flex items-center gap-1.5 text-fg-muted cursor-pointer" title="Small P3 findings, hidden on the diff by default">
+                <input
+                  type="checkbox"
+                  checked={showMinor}
+                  onChange={(e) => {
+                    setShowMinor(e.target.checked);
+                    localStorage.setItem('cockpit.minorFindings', e.target.checked ? '1' : '0');
+                    if (e.target.checked) setShowFindings(true);
+                  }}
+                />
+                +{minorFindings} minor
               </label>
             )}
             <span className="inline-flex items-center gap-2 text-fg-muted" title="Files marked as viewed on GitHub">

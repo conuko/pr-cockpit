@@ -41,7 +41,7 @@ export function PullRequest({ repo, number, tab }: { repo: string; number: numbe
   const claude = useQuery({
     queryKey: ['claude', repo, number],
     queryFn: () => api.claude(repo, number),
-    refetchInterval: (q) => (q.state.data?.runs.some((r) => r.status === 'running') ? 4000 : false),
+    refetchInterval: (q) => (q.state.data?.runs.some((r) => r.status === 'running') ? 4000 : 60_000), // the server may start one by itself
   });
   const [chatOpen, setChatOpen] = useState(() => localStorage.getItem('cockpit.chatOpen') === '1');
   const [seed, setSeed] = useState<ChatSeed | null>(null);

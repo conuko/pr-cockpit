@@ -19,6 +19,21 @@ describe('classify: first review', () => {
     expect(labels(item)).toContain('team requested');
   });
 
+  it('tells a request by name from one through a team', () => {
+    const requested = (r: ReturnType<typeof requestUser> | ReturnType<typeof requestTeam>) => classify(makePr({ reviewRequests: { nodes: [r] } }), ctx()).requestedDirectly;
+
+    expect(requested(requestUser(ME))).toBe(true);
+    expect(requested(requestTeam('acme', 'web'))).toBe(false);
+  });
+
+  it.each([
+    ['a collaborator on a branch of the repository', { authorAssociation: 'COLLABORATOR' }, true],
+    ['a collaborator from a fork', { authorAssociation: 'COLLABORATOR', isCrossRepository: true }, false],
+    ['someone without write access', { authorAssociation: 'CONTRIBUTOR' }, false],
+  ])('trusts %s: %o', (_, over, trusted) => {
+    expect(classify(makePr(over), ctx()).authorCanBeTrusted).toBe(trusted);
+  });
+
   it('does not count my scheduled-pr-review comments as my review', () => {
     const pr = withReviews(makePr({ reviewRequests: { nodes: [requestUser(ME)] } }), review('COMMENTED', 'c2', 3, { body: `${MARKER} round=1 -->\nBot findings` }));
 

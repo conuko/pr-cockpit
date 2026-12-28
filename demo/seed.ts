@@ -3,7 +3,8 @@ import { db, saveSettings } from '../server/db.ts';
 import { ENV_ACCOUNT } from '../server/github/client.ts';
 import { storeFindings } from '../server/claude/review.ts';
 import { ciKey } from '../shared/ci.ts';
-import { CHAT, CI, rereview, review, SUMMARY } from './answers.ts';
+import type { ReviewResult } from '../shared/types.ts';
+import { CHAT, CI, DELIVERY_REVIEW, rereview, review, SUMMARY } from './answers.ts';
 import { PRS, REPOS, type DemoPr } from './data.ts';
 import { jobId, threadIds } from './github.ts';
 import { ago, commitSha, headSha, lineOf, snapshot } from './model.ts';
@@ -12,16 +13,16 @@ const MODELS = { review: 'claude-opus-5-6', summary: 'claude-haiku-5-5', rerevie
 type Kind = keyof typeof MODELS;
 
 const insertRun = db.prepare(
-  `INSERT INTO claude_runs (id, repo, number, kind, mode, head_sha, status, started_at, finished_at, cost_usd, duration_ms, result_json, report_md, model, effort)
-   VALUES (?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?, ?, ?, ?)`,
+  `INSERT INTO claude_runs (id, repo, number, kind, mode, head_sha, status, started_at, finished_at, cost_usd, duration_ms, result_json, report_md, model, effort, started_by)
+   VALUES (?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 );
 
-function run(pr: DemoPr, kind: Kind, o: { hoursAgo: number; cost: number; seconds: number; mode?: string; result?: unknown; report?: string }): string {
+function run(pr: DemoPr, kind: Kind, o: { hoursAgo: number; cost: number; seconds: number; mode?: string; result?: unknown; report?: string; auto?: boolean }): string {
   const id = crypto.randomUUID();
   const effort = kind === 'review' ? 'high' : kind === 'chat' ? 'medium' : 'low';
   insertRun.run(
     id, pr.repo, pr.number, kind, o.mode ?? null, headSha(pr), ago(o.hoursAgo), ago(o.hoursAgo - o.seconds / 3600), o.cost, o.seconds * 1000,
-    o.result === undefined ? null : JSON.stringify(o.result), o.report ?? null, MODELS[kind], effort,
+    o.result === undefined ? null : JSON.stringify(o.result), o.report ?? null, MODELS[kind], effort, o.auto ? 'auto' : null,
   );
   return id;
 }
@@ -55,7 +56,16 @@ export function seed(): void {
   for (const p of PRS) {
     if (p === main || !p.summary) continue;
     summary(p, 'summary', '', { oneLiner: p.summary, summary: [p.summary], risk: 'low', areas: [], reviewFocus: [] }, 3);
-    run(p, 'summary', { hoursAgo: 3, cost: 0.02, seconds: 9 });
+    run(p, 'summary', { hoursAgo: 3, cost: 0.02, seconds: 9, auto: true });
+  }
+  // Two that Claude reviewed on its own, before anyone opened them.
+  for (const [p, r] of [
+    [pr('acme/storefront', 487), DELIVERY_REVIEW],
+    [pr('acme/design-tokens', 58), { verdict: 'Ready', summary: 'The new color reaches 5.2:1 on cards, and nothing else uses the token.', findings: [], reportMarkdown: '' }],
+  ] as [DemoPr, ReviewResult][]) {
+    const { reportMarkdown, ...short } = r;
+    const id = run(p, 'review', { hoursAgo: 2.9, cost: 0.74, seconds: 96, mode: 'quick', auto: true, result: { ...short, findings: r.findings.length }, report: reportMarkdown || undefined });
+    storeFindings(id, p.repo, p.number, r);
   }
 
   // The pull request the screenshots show.

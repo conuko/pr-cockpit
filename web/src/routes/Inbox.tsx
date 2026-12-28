@@ -26,6 +26,7 @@ import {
   ErrorBanner,
   LabelChip,
   PrStateIcon,
+  PreparedChips,
   ReasonChip,
   ReviewerStack,
   Spinner,
@@ -699,6 +700,7 @@ function PrRow({
           {item.reasons.map((r) => (
             <ReasonChip key={r.kind + r.label} reason={r} />
           ))}
+          {item.prepared && <PreparedChips prepared={item.prepared} />}
         </div>
         {item.summary?.oneLiner && (
           <div className="mt-1 text-xs text-fg-muted flex items-start gap-1.5">

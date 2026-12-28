@@ -4,7 +4,7 @@ import { db, nowIso, STATE_DIR } from '../db.ts';
 import { httpError } from '../errors.ts';
 import type { DiffFile, PrDetail, PrSummary, RereviewBrief } from '../../shared/types.ts';
 import { getDiff, getFullPrFiles, getPrDetail } from '../github/pr.ts';
-import { extractJson, saveRunResult, startRun, type LiveRun } from './runner.ts';
+import { extractJson, saveRunResult, startRun, type AutoStart, type LiveRun } from './runner.ts';
 import { modelArgs, type ClaudeChoice } from '../../shared/claude.ts';
 import { prData } from './untrusted.ts';
 import { jsonSchema, PrSummarySchema, RereviewSchema } from './schemas.ts';
@@ -82,8 +82,8 @@ export function summaryArgs(schema: string, choice: ClaudeChoice): string[] {
   ];
 }
 
-export function startSummary(repo: string, number: number, choice: ClaudeChoice): LiveRun {
-  return startRun({ repo, number, kind: 'summary', choice }, async (run, log) => {
+export function startSummary(repo: string, number: number, choice: ClaudeChoice, auto?: AutoStart): LiveRun {
+  return startRun({ repo, number, kind: 'summary', choice, ...auto }, async (run, log) => {
     log('Loading PR and diff');
     const d = await getPrDetail(repo, number, { fresh: true });
     run.spec.headSha = d.item.headSha;
@@ -124,8 +124,8 @@ export function startSummary(repo: string, number: number, choice: ClaudeChoice)
   });
 }
 
-export function startRereviewBrief(repo: string, number: number, choice: ClaudeChoice): LiveRun {
-  return startRun({ repo, number, kind: 'rereview', choice }, async (run, log) => {
+export function startRereviewBrief(repo: string, number: number, choice: ClaudeChoice, auto?: AutoStart): LiveRun {
+  return startRun({ repo, number, kind: 'rereview', choice, ...auto }, async (run, log) => {
     log('Loading PR, your threads and the diff since your review');
     const d = await getPrDetail(repo, number, { fresh: true });
     const base = d.myLastReviewedSha;

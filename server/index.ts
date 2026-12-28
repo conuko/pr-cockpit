@@ -3,7 +3,7 @@ import { pruneOldData } from './db.ts';
 import { app } from './app.ts';
 import { sweepWorktrees } from './git/checkout.ts';
 import { reapStaleRuns, stopAllRuns } from './claude/runner.ts';
-import { startNotifier, stopNotifier } from './notify.ts';
+import { startPolling, stopPolling } from './poll.ts';
 
 const PORT = Number(process.env.COCKPIT_PORT ?? 4317);
 const HOST = '127.0.0.1';
@@ -14,7 +14,6 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 
 const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, (info) => {
   console.log(`PR Cockpit${process.env.NODE_ENV === 'production' ? '' : ' API'} on http://${HOST}:${info.port}`);
-  startNotifier();
   // Clean up after an earlier process only once this one owns the port.
   void (async () => {
     try {
@@ -25,6 +24,8 @@ const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, (info) =>
     } catch (err) {
       console.error('Startup cleanup failed:', (err as Error).message);
     }
+    // Only now: the cleanup removes every checkout it finds, and must not meet one of an automatic review.
+    startPolling();
   })();
 });
 
@@ -40,7 +41,7 @@ server.on('error', (err: NodeJS.ErrnoException) => {
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
     stopAllRuns('Interrupted (server stopped)');
-    stopNotifier();
+    stopPolling();
     server.close();
     process.exit(0);
   });

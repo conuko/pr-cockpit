@@ -8,6 +8,7 @@ How each part works. For the setup, see the [README](../README.md).
 - [Notifications](#notifications)
 - [Reviewing](#reviewing)
 - [Claude](#claude)
+- [Automatic reviews](#automatic-reviews)
 - [What a Claude run can do](#what-a-claude-run-can-do)
 - [Keyboard](#keyboard)
 
@@ -72,9 +73,11 @@ Claude runs through the `claude` command on your computer and your own plan. Not
 |---|---|
 | Summarize | What the pull request does, how risky it is and where to look. Kept until the next commit. |
 | Since my review | What changed since your last review, and whether each of your comments was addressed. |
-| Review: quick or full | Findings on their lines in the diff. You accept, edit or dismiss each one. Full is off for forks and for authors without write access. |
+| Review: quick or full | Findings on their lines in the diff. You accept, edit or dismiss each one. Minor ones (P3) are folded away. Full is off for forks and for authors without write access. |
 | Chat | One conversation per pull request. It can propose comments. |
 | Explain failure | Reads the log of a failed check and the diff. Says whether the pull request caused it, and what to do. |
+
+**A second review knows the first.** Claude gets the list of what earlier reviews found and what you did with it, and does not raise a posted or dismissed finding again. A quick review after new commits concentrates on what changed. Findings that are still open come along to the new review, and those whose problem is gone are marked as fixed.
 
 **Your own way to review.** If you have a Claude Code skill named `pr-review` in `~/.claude/skills/`, reviews follow it. Otherwise they use the steps built into PR Cockpit.
 
@@ -86,6 +89,23 @@ Claude runs through the `claude` command on your computer and your own plan. Not
 
 **Local clones.** A review runs in a temporary worktree of your clone, which is removed afterwards. Your own files and branches stay as they are.
 
+## Automatic reviews
+
+PR Cockpit can prepare pull requests before you open them. It is off until you turn it on in **Settings**, because every run costs money or counts against your Claude plan.
+
+| The pull request | What Claude prepares |
+|---|---|
+| Your review is requested by name, and you have not reviewed it yet | A summary and a quick review |
+| You reviewed it, and it changed since | A re-review brief, and a quick review if there are new commits |
+
+- **When:** 30 minutes after the last push, and once CI is done. CI that still runs after two hours no longer counts. PR Cockpit has to be running; what it missed is done after the next start.
+- **Which ones are left out:** drafts, bots, muted and snoozed pull requests, requests that only name your team, and anything without activity for 30 days.
+- **Which reviews still need a click:** those of forks, of authors without write access, and of repositories without a local clone. They get the summary or the brief only. The same goes for a commit whose run you cancelled or that failed twice, and after five automatic reviews of one pull request.
+- **What it costs:** you set a daily limit. No automatic run starts once the day's automatic runs have reached it. The last one can go over it, because the cost of a run is only known at its end, and a run that is stopped halfway reports no cost.
+- **What you see:** the inbox shows the result for the current commit, such as "1 P1 · 2 P2" or "3 of 4 addressed". Settings shows what runs, what waits and why.
+
+The results stay on your computer, like those of a review you start yourself. Nothing is posted to GitHub.
+
 ## What a Claude run can do
 
 A pull request holds text that other people wrote, and that text may try to steer Claude. So every run is limited:
@@ -93,7 +113,7 @@ A pull request holds text that other people wrote, and that text may try to stee
 - **Only your own settings count.** `.claude/`, `CLAUDE.md` and `.mcp.json` from the pull request are ignored. It can't add hooks, permissions or MCP servers.
 - **Commands run in Claude Code's sandbox.** They can write only inside the folders of the run and have no network. If the sandbox is not available, the run fails instead of going on without it.
 - **Git is read-only.** Options that would write files or start other programs are denied.
-- **One exception for people with write access:** reviews of their pull requests may use the npm registry, to run the code health tool [Fallow](https://github.com/fallow-rs/fallow).
+- **One exception for people with write access:** reviews of their pull requests may use the npm registry, to run the code health tool [Fallow](https://github.com/fallow-rs/fallow). It looks at the changed files as a whole, because the sandbox does not let it compare them with the target branch. Claude does that comparison.
 - **No GitHub token, no MCP servers, no web access.** The description, checks and open threads are part of the prompt.
 - **Runs end** after a time limit, an hour for reviews, and when the server stops. What a crash leaves behind is cleaned up at the next start.
 

@@ -19,7 +19,8 @@ import {
 import { memo, useMemo, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { CiState, PrListItem, Reason, ReviewerStatus, Severity, Tone } from '../../../shared/types';
+import type { CiState, Prepared, PrListItem, Reason, ReviewerStatus, Severity, Tone } from '../../../shared/types';
+import { preparedChips } from '../lib/prepared';
 import { fullDate, timeAgo } from '../lib/time';
 
 export function cx(...c: (string | false | null | undefined)[]) {
@@ -152,6 +153,26 @@ export function ReasonChip({ reason }: { reason: Reason }) {
       {reason.tone === 'claude' && <SparkleFillIcon size={10} />}
       {reason.label}
     </span>
+  );
+}
+
+/** What Claude has ready for a PR: the spark tells these from what GitHub says. */
+export function PreparedChips({ prepared }: { prepared: Prepared }) {
+  return (
+    <>
+      {preparedChips(prepared).map((c) => (
+        <span key={c.label} className={cx('chip', toneClass[c.tone])} title={c.title}>
+          <SparkleFillIcon size={10} className="text-claude" />
+          <span className="sr-only">Claude:</span>
+          {c.label}
+        </span>
+      ))}
+      {prepared.running && (
+        <span className={cx('chip', toneClass.claude)}>
+          <Spinner size={10} /> Claude is working
+        </span>
+      )}
+    </>
   );
 }
 

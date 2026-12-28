@@ -53,6 +53,17 @@ export const ReviewResultSchema = z.object({
         ),
     }),
   ),
+  earlier: z
+    .array(
+      z.object({
+        id: z.string().describe('The id from the list of earlier findings, like E3'),
+        state: z.enum(['fixed', 'open', 'unclear']),
+        line: z.number().int().nullable().describe('Where it is now in the head version; null when fixed or not bound to a line'),
+        startLine: z.number().int().nullable().describe('First line of a multi-line range, else null'),
+      }),
+    )
+    .optional()
+    .describe('Only when the prompt lists earlier findings: one entry for each that is open or drafted'),
 });
 
 export const CiAnalysisSchema = z.object({

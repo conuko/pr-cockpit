@@ -383,11 +383,6 @@ async function fetchPrDetail(repo: string, number: number): Promise<PrDetail> {
     }
   }
 
-  const trusted =
-    !pr.isCrossRepository &&
-    pr.author?.__typename !== 'Bot' &&
-    ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(pr.authorAssociation ?? '');
-
   return {
     item,
     nodeId: pr.id,
@@ -402,7 +397,7 @@ async function fetchPrDetail(repo: string, number: number): Promise<PrDetail> {
     closingIssues: pr.closingIssuesReferences.nodes,
     viewer: { login: v.login, avatarUrl: v.avatarUrl },
     myLastReviewedSha,
-    authorCanBeTrusted: trusted,
+    authorCanBeTrusted: item.authorCanBeTrusted,
     botFindings: botFindingsFor(repo, number),
   };
 }
