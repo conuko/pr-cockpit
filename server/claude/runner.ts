@@ -15,6 +15,8 @@ export interface RunSpec {
   headSha?: string | null;
   /** Model and effort asked for; recorded on the run so the UI can show them. */
   choice?: ClaudeChoice;
+  /** Set for runs the server starts by itself. */
+  startedBy?: 'auto';
   cwd: string;
   prompt: string;
   args: string[];
@@ -64,6 +66,9 @@ export interface LiveRun {
   setupCancelled?: boolean;
   timedOut?: boolean;
 }
+
+/** For a run the server starts by itself: marks it, and records the commit it is for from the start. */
+export type AutoStart = { startedBy: 'auto'; headSha: string };
 
 const live = new Map<string, LiveRun>();
 
@@ -281,8 +286,8 @@ export function startRun(base: Omit<RunSpec, 'cwd' | 'prompt' | 'args'>, setup: 
   };
   live.set(id, run);
   db.prepare(
-    `INSERT INTO claude_runs (id, repo, number, kind, mode, head_sha, status, started_at, model, effort) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)`,
-  ).run(id, base.repo, base.number, base.kind, base.mode ?? null, base.headSha ?? null, nowIso(), base.choice?.model || null, base.choice?.effort || null);
+    `INSERT INTO claude_runs (id, repo, number, kind, mode, head_sha, status, started_at, model, effort, started_by) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
+  ).run(id, base.repo, base.number, base.kind, base.mode ?? null, base.headSha ?? null, nowIso(), base.choice?.model || null, base.choice?.effort || null, base.startedBy ?? null);
 
   const log = (text: string) => emit(run, { t: Date.now() - run.startedAt, kind: 'status', text });
 
@@ -390,6 +395,8 @@ function launch(run: LiveRun): void {
       try {
         await spec.onResult?.(res, run);
         run.status = 'done';
+        // Before the cleanup, which takes a moment: a server that stops there must not lose the result.
+        persist(run);
       } catch (err) {
         run.status = 'error';
         run.error = (err as Error).message;
@@ -415,6 +422,15 @@ async function finish(run: LiveRun): Promise<void> {
   for (const l of run.listeners) l({ kind: 'end', status: run.status });
   // keep finished runs in memory briefly so late subscribers get the full stream
   setTimeout(() => live.delete(run.id), 10 * 60_000);
+}
+
+/** Resolves when a run has ended, cleanup included. */
+export function runEnded(run: LiveRun): Promise<RunStatus> {
+  return new Promise((resolve) => {
+    run.listeners.add((e) => {
+      if (e.kind === 'end') resolve((e as { status: RunStatus }).status);
+    });
+  });
 }
 
 export function cancelRun(id: string): boolean {
@@ -494,6 +510,7 @@ type RunRow = {
   report_md: string | null;
   model: string | null;
   effort: string | null;
+  started_by: string | null;
 };
 
 export function rowToRun(r: RunRow): ClaudeRun {
@@ -522,6 +539,7 @@ export function rowToRun(r: RunRow): ClaudeRun {
     reportMd: r.report_md,
     model: r.model,
     effort: r.effort,
+    automatic: r.started_by === 'auto',
   };
 }
 

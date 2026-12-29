@@ -1,4 +1,5 @@
 import { db, getSettings, listRepos } from '../db.ts';
+import { preparedLookup } from '../claude/prepared.ts';
 import { botStateFor } from '../scheduled-state.ts';
 import { triageFor, triageRows } from '../triage.ts';
 import { NO_TRIAGE, type AccountStatus, type Actor, type InboxResponse, type PrListItem, type RepoStatus, type Section } from '../../shared/types.ts';
@@ -216,6 +217,9 @@ export function closedItem(n: ClosedNode, account: string, me: string): PrListIt
     myThreads: { total: 0, resolved: 0, outdated: 0, replied: 0, untouched: 0 },
     viewerIsAuthor: n.author?.login === me,
     requestedFromMe: false,
+    requestedDirectly: false,
+    headCommittedAt: null,
+    authorCanBeTrusted: false,
     myLastReview: null,
     newCommitsSinceMyReview: 0,
     mergeCommitsSinceMyReview: 0,
@@ -488,13 +492,14 @@ function summaryMap(): Map<string, { oneLiner: string; risk: string }> {
   return m;
 }
 
-/** Adds what this tool itself knows about a PR: its Claude summary, and pin, mute and snooze. */
+/** Adds what this tool itself knows about a PR: what Claude has ready, and pin, mute and snooze. */
 export function localState(): (item: PrListItem) => PrListItem {
   const summaries = summaryMap();
   const triage = triageRows();
+  const prepared = preparedLookup();
   return (item) => {
     const key = `${item.repo}#${item.number}`;
-    return { ...item, summary: summaries.get(key) ?? null, triage: triageFor(triage.get(key), item.updatedAt) };
+    return { ...item, summary: summaries.get(key) ?? null, prepared: item.state === 'OPEN' ? prepared(item) : null, triage: triageFor(triage.get(key), item.updatedAt) };
   };
 }
 

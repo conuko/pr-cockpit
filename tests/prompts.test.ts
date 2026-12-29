@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hasReviewSkill, reviewSteps } from '../server/claude/review.ts';
+import { fallowStep, hasReviewSkill, reviewArgs, reviewSteps, runLimits } from '../server/claude/review.ts';
 import { prData } from '../server/claude/untrusted.ts';
 
 describe('prData', () => {
@@ -47,5 +47,19 @@ describe('review steps', () => {
 
     expect(steps('full')).toContain('subagent');
     expect(steps('quick')).not.toContain('subagent');
+  });
+});
+
+describe('run limits', () => {
+  it('give Fallow the one command that works in the sandbox, which the run may also use', () => {
+    const command = /`(npx [^`]+)`/.exec(fallowStep('origin/main'))![1];
+    const allowed = reviewArgs({ trusted: true, npmDir: '/tmp/npm', choice: { model: '', effort: '' } }).find((a) => a.startsWith('Bash(npx'))!;
+
+    expect(command).toContain('--base origin/main --gate all');
+    expect(command.startsWith(allowed.slice('Bash('.length, -':*)'.length))).toBe(true);
+  });
+
+  it('do not offer Fallow for a PR from an external author', () => {
+    expect(runLimits(false).join('\n')).not.toContain('Fallow');
   });
 });

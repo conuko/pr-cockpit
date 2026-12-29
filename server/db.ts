@@ -158,6 +158,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS pr_triage (
   snooze_until TEXT,
   PRIMARY KEY (repo, number)
 )`);
+// v8: runs the server started by itself (automatic reviews).
+if (!runCols.some((c) => c.name === 'started_by')) db.exec('ALTER TABLE claude_runs ADD COLUMN started_by TEXT');
 
 // Findings drafted into a review that was later submitted lost their draft but kept "accepted".
 db.exec(`UPDATE findings SET status = 'posted' WHERE status = 'accepted' AND id NOT IN (SELECT finding_id FROM drafts WHERE finding_id IS NOT NULL)`);
@@ -204,6 +206,8 @@ export const DEFAULT_SETTINGS: Settings = {
   syncPendingReview: true,
   nativeNotifications: false,
   savedFilters: [],
+  autoReview: false,
+  autoDailyLimitUsd: 10,
 };
 
 export function getSettings(): Settings {
@@ -222,14 +226,15 @@ export function getSettings(): Settings {
 }
 
 function checkSettings(patch: Partial<Settings>): void {
-  const int = (key: 'pollSeconds' | 'recentDays', min: number, max: number) => {
+  const int = (key: 'pollSeconds' | 'recentDays' | 'autoDailyLimitUsd', min: number, max: number) => {
     if (!(key in patch)) return;
     const v = patch[key];
     if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new Error(`${key} must be a whole number from ${min} to ${max}`);
   };
   int('pollSeconds', 30, 900);
   int('recentDays', 1, 60);
-  for (const key of ['treatBotAsAutomated', 'notifications', 'syncPendingReview', 'nativeNotifications'] as const) {
+  int('autoDailyLimitUsd', 1, 100);
+  for (const key of ['treatBotAsAutomated', 'notifications', 'syncPendingReview', 'nativeNotifications', 'autoReview'] as const) {
     if (key in patch && typeof patch[key] !== 'boolean') throw new Error(`${key} must be true or false`);
   }
   if ('botMarker' in patch && typeof patch.botMarker !== 'string') throw new Error('botMarker must be text');

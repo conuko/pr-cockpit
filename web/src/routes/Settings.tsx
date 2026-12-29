@@ -1,12 +1,14 @@
 import { BellIcon, PersonIcon, RepoIcon, SparkleFillIcon, TrashIcon } from '@primer/octicons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import type { Settings } from '../../../shared/types';
+import type { AutoKind, AutoPr, Settings } from '../../../shared/types';
 import { Avatar, ErrorBanner, Spinner } from '../components/ui';
 import { ModelPicker } from '../components/ModelPicker';
 import { CHOICE_KEYS } from '../../../shared/claude';
 import { api } from '../lib/api';
 import { notificationsSupported, requestNotifications } from '../lib/notify';
+import { Link, prUrl } from '../lib/router';
+import { timeAgo } from '../lib/time';
 
 export function SettingsPage() {
   const qc = useQueryClient();
@@ -49,6 +51,7 @@ export function SettingsPage() {
     onSuccess: (s) => {
       qc.setQueryData(['settings'], s);
       qc.invalidateQueries({ queryKey: ['inbox'] });
+      qc.invalidateQueries({ queryKey: ['auto-status'] });
     },
   });
 
@@ -255,6 +258,20 @@ export function SettingsPage() {
             })}
           </Section>
 
+          <Section
+            title="Automatic reviews"
+            icon={<SparkleFillIcon size={16} className="text-claude" />}
+            description="Claude prepares PRs while this server runs: a summary and a quick review when your review is requested by name, and a re-review brief and a review of what changed when a PR you reviewed gets new commits. It starts 30 minutes after the last push, once CI is done. Nothing is posted to GitHub."
+          >
+            <Field label="Prepare PRs automatically" hint="Uses the models above, and your Claude plan or API credits like any other run.">
+              {(id) => <input {...id} type="checkbox" checked={draft.autoReview} onChange={(e) => set('autoReview', e.target.checked)} />}
+            </Field>
+            <Field label="Daily limit (US dollars)" hint="No automatic run starts after this. The last one can go over it, because a run's cost is only known at its end.">
+              {(id) => <input {...id} type="number" min={1} max={100} className="input w-28" value={draft.autoDailyLimitUsd} onChange={(e) => set('autoDailyLimitUsd', Number(e.target.value))} />}
+            </Field>
+            {settings.data?.autoReview && <AutoReviewStatus />}
+          </Section>
+
           <div className="sticky bottom-0 py-3 bg-canvas border-t border-line-muted flex items-center gap-3">
             <button type="button" className="btn btn-md btn-primary" disabled={!dirty || save.isPending} onClick={() => draft && save.mutate({ ...draft, projectRoots: draft.projectRoots.map((r) => r.trim()).filter(Boolean) })}>
               {save.isPending && <Spinner size={14} />} Save settings
@@ -263,6 +280,57 @@ export function SettingsPage() {
             <ErrorBanner error={save.error} />
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+const AUTO_LABEL: Record<AutoKind, string> = { summary: 'summary', rereview: 're-review brief', review: 'review' };
+
+/** What automatic reviews are doing now, and why a PR has none yet. */
+function AutoReviewStatus() {
+  const status = useQuery({ queryKey: ['auto-status'], queryFn: api.autoStatus, refetchInterval: 10_000 });
+  const s = status.data;
+  if (!s) return status.error ? <ErrorBanner error={status.error} /> : <Loading>Reading the status…</Loading>;
+  const atLimit = s.spentTodayUsd >= s.limitUsd;
+  const line = (p: AutoPr, note: string) => (
+    <li key={`${p.repo}#${p.number} ${note}`} className="px-4 py-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
+      <Link to={prUrl(p.repo, p.number)} className="min-w-0 truncate max-w-full">
+        <span className="mono text-xs text-fg-muted">
+          {p.repo.split('/')[1]}#{p.number}
+        </span>{' '}
+        {p.title}
+      </Link>
+      <span className="ml-auto text-xs text-fg-muted">{note}</span>
+    </li>
+  );
+  return (
+    <div className="box mt-2">
+      <p className="px-4 py-2.5 text-sm" role="status">
+        <span className="font-semibold">
+          ${s.spentTodayUsd.toFixed(2)} of ${s.limitUsd} today
+        </span>
+        {s.stopped ? (
+          <span className="text-attention">
+            {' '}
+            · {s.stopped.until ? `paused, goes on ${timeAgo(s.stopped.until)}: ` : ''}
+            {s.stopped.reason}
+          </span>
+        ) : atLimit ? (
+          <span className="text-attention"> · daily limit reached, goes on tomorrow</span>
+        ) : !s.checkedAt ? (
+          <span className="text-fg-muted"> · starts when the inbox is read next</span>
+        ) : (
+          !s.current && !s.queued.length && !s.waiting.length && <span className="text-fg-muted"> · everything that waits for you is prepared</span>
+        )}
+      </p>
+      {(s.current || s.queued.length > 0 || s.waiting.length > 0 || s.byHand.length > 0) && (
+        <ul className="border-t border-line-muted divide-y divide-line-muted">
+          {s.current && line(s.current, `${AUTO_LABEL[s.current.kind]} is running`)}
+          {s.queued.filter((q) => !(s.current && q.repo === s.current.repo && q.number === s.current.number && q.kind === s.current.kind)).map((q) => line(q, `${AUTO_LABEL[q.kind]} queued`))}
+          {s.waiting.map((w) => line(w, w.reason))}
+          {s.byHand.map((w) => line(w, `start it yourself · ${w.reason}`))}
+        </ul>
       )}
     </div>
   );

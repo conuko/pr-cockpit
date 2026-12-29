@@ -69,6 +69,10 @@ A summary with the risky spots, what changed since your last review, which of yo
 
 ![A pull request with Claude's summary, the changes since the last review and the merge status](docs/images/pull-request.webp)
 
+### Prepared before you open it
+
+Turn on automatic reviews, and Claude summarizes and reviews the pull requests that wait for you while the server runs, again after new commits. You set a daily limit for the cost. The results stay on your computer until you post them. [How it decides](docs/guide.md#automatic-reviews)
+
 ### Reviews in the diff
 
 Comments and Claude's findings sit on their lines. A finding becomes a pending comment once you accept it, and you can change the text first. "Since your review" shows only what is new, even after a force push.

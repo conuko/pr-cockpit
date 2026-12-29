@@ -337,6 +337,11 @@ export function withoutPending(pr: RawPr): RawPr {
   return { ...pr, reviewThreads: { totalCount: pr.reviewThreads.totalCount - (pr.reviewThreads.nodes.length - nodes.length), nodes } };
 }
 
+/** Someone with write access, on a branch of this repository: only then may a run execute anything npm fetches. */
+export function authorCanBeTrusted(pr: Pick<RawPr, 'isCrossRepository' | 'author' | 'authorAssociation'>): boolean {
+  return !pr.isCrossRepository && pr.author?.__typename !== 'Bot' && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(pr.authorAssociation ?? '');
+}
+
 export function classify(raw: RawPr, ctx: ClassifyContext): PrListItem {
   const pr = withoutPending(raw);
   const me = ctx.me;
@@ -464,6 +469,9 @@ export function classify(raw: RawPr, ctx: ClassifyContext): PrListItem {
     myThreads: { total: threads.total, resolved: threads.resolved, outdated: threads.outdated, replied: threads.replied, untouched: threads.untouched },
     viewerIsAuthor,
     requestedFromMe,
+    requestedDirectly: directRequest,
+    headCommittedAt: pr.commits.nodes[pr.commits.nodes.length - 1]?.commit.committedDate ?? null,
+    authorCanBeTrusted: authorCanBeTrusted(pr),
     myLastReview: lastHuman
       ? { state: stance ?? lastHuman.state, submittedAt: lastHuman.submittedAt!, commitOid: lastHuman.commit?.oid ?? null }
       : null,

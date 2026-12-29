@@ -97,7 +97,7 @@ export function ClaudePanel() {
   const summary = claude?.summary;
   const brief = claude?.rereview;
   const reviewRun = claude?.findingsRun;
-  const reviewResult = reviewRun?.status === 'done' ? (reviewRun.result as ReviewResult | null) : null;
+  const reviewResult = reviewRun ? (reviewRun.result as ReviewResult | null) : null;
   const running = runs.filter((r) => r.status === 'running' && r.kind !== 'chat');
   const failed = (['summary', 'rereview', 'review'] as ClaudeKind[])
     .map(latest)
@@ -182,7 +182,7 @@ export function ClaudePanel() {
 
           {summary && <SummaryView data={summary.json as PrSummary} headSha={summary.headSha} createdAt={summary.createdAt} />}
           {brief && <BriefView />}
-          {reviewRun && reviewRun.status === 'done' && reviewResult && <ReviewResultView run={reviewRun} result={reviewResult} />}
+          {reviewRun && reviewResult && <ReviewResultView run={reviewRun} result={reviewResult} />}
         </div>
       )}
     </section>
@@ -317,7 +317,8 @@ function BriefView() {
 function ReviewResultView({ run, result }: { run: ClaudeRun; result: ReviewResult }) {
   const { claude, invalidate } = usePr();
   const findings = claude?.findings ?? [];
-  const [showDismissed, setShowDismissed] = useState(false);
+  const [showSettled, setShowSettled] = useState(false);
+  const [showMinor, setShowMinor] = useState(false);
   const verdictTone = {
     Ready: 'text-success bg-success-bg',
     'Needs changes': 'text-attention bg-attention-bg',
@@ -331,7 +332,10 @@ function ReviewResultView({ run, result }: { run: ClaudeRun; result: ReviewResul
     },
     onSettled: () => invalidate(['claude', 'drafts']),
   });
-  const visible = findings.filter((f) => showDismissed || f.status !== 'dismissed');
+  const count = (s: Finding['status']) => findings.filter((f) => f.status === s).length;
+  const settled = count('dismissed') + count('fixed');
+  const visible = findings.filter((f) => showSettled || (f.status !== 'dismissed' && f.status !== 'fixed'));
+  const minor = visible.filter((f) => f.severity === 'P3');
   return (
     <div className="flex flex-col gap-3 border-t border-line-muted pt-4">
       <div className="flex items-center gap-2 flex-wrap">
@@ -351,13 +355,14 @@ function ReviewResultView({ run, result }: { run: ClaudeRun; result: ReviewResul
       {findings.length > 0 && (
         <div className="flex items-center gap-2 text-xs">
           <span className="text-fg-muted">
-            {findings.length} finding{findings.length === 1 ? '' : 's'} · {open.length} open · {findings.filter((f) => f.status === 'accepted').length} drafted ·{' '}
-            {findings.filter((f) => f.status === 'posted').length} posted ·{' '}
-            {findings.filter((f) => f.status === 'dismissed').length} dismissed
+            {findings.length} finding{findings.length === 1 ? '' : 's'} · {open.length} open · {count('accepted')} drafted · {count('posted')} posted · {count('dismissed')} dismissed
+            {count('fixed') > 0 && ` · ${count('fixed')} fixed`}
           </span>
-          <button type="button" className="btn btn-invisible !h-6 !text-xs" onClick={() => setShowDismissed((s) => !s)}>
-            {showDismissed ? 'Hide dismissed' : 'Show dismissed'}
-          </button>
+          {settled > 0 && (
+            <button type="button" className="btn btn-invisible !h-6 !text-xs" onClick={() => setShowSettled((s) => !s)}>
+              {showSettled ? 'Hide' : 'Show'} {count('fixed') > 0 ? 'dismissed and fixed' : 'dismissed'}
+            </button>
+          )}
           {open.some((f) => f.severity !== 'P3') && (
             <button type="button" className="btn btn-claude !h-7 ml-auto" disabled={acceptAll.isPending} onClick={() => acceptAll.mutate()}>
               {acceptAll.isPending ? <Spinner size={12} /> : <CheckIcon size={14} />} Accept all P0–P2 as drafts
@@ -367,9 +372,20 @@ function ReviewResultView({ run, result }: { run: ClaudeRun; result: ReviewResul
       )}
       <ErrorBanner error={acceptAll.error} />
       <div className="flex flex-col gap-2">
-        {visible.map((f) => (
-          <FindingCard key={f.id} finding={f} compact />
-        ))}
+        {visible
+          .filter((f) => f.severity !== 'P3')
+          .map((f) => (
+            <FindingCard key={f.id} finding={f} compact />
+          ))}
+        {minor.length > 0 && (
+          <>
+            <button type="button" className="flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg self-start" onClick={() => setShowMinor((s) => !s)} aria-expanded={showMinor}>
+              {showMinor ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
+              {minor.length} minor {minor.length === 1 ? 'finding' : 'findings'}
+            </button>
+            {showMinor && minor.map((f) => <FindingCard key={f.id} finding={f} compact />)}
+          </>
+        )}
       </div>
       {run.reportMd && (
         <details className="text-sm">
@@ -416,6 +432,7 @@ export function FindingCard({ finding: f, compact }: { finding: Finding; compact
         {f.status === 'accepted' && <span className="chip text-success bg-success-bg">drafted</span>}
         {f.status === 'posted' && <span className="chip text-done bg-done-bg">posted</span>}
         {f.status === 'dismissed' && <span className="chip text-fg-muted bg-neutral">dismissed</span>}
+        {f.status === 'fixed' && <span className="chip text-success bg-success-bg">fixed</span>}
         {dup && <span className="chip hidden sm:inline-flex text-attention bg-attention-bg" title="An existing thread is near this line">possible duplicate</span>}
         {loc && <span className="hidden sm:inline mono text-fg-muted truncate max-w-[40%] shrink-0">{loc.split('/').pop()}</span>}
       </button>
@@ -496,7 +513,7 @@ export function FindingCard({ finding: f, compact }: { finding: Finding; compact
                   {accept.isPending && <Spinner size={12} />} Add as pending comment
                 </button>
               </>
-            ) : f.status === 'dismissed' ? (
+            ) : f.status === 'dismissed' || f.status === 'fixed' ? (
               <button type="button" className="btn" onClick={() => setStatus.mutate('open')}>
                 Reopen
               </button>
@@ -530,11 +547,19 @@ const EVENT_ICON: Partial<Record<ClaudeEvent['kind'], ReactNode>> = {
 
 /** Which model and effort a run used. */
 function RunModel({ run }: { run: ClaudeRun }) {
-  if (!run.model && !run.effort) return null;
   return (
-    <span className="text-xs text-fg-muted" title="Model and effort">
-      {modelLabel(run.model)} · {EFFORT_LABEL[run.effort ?? ''] ?? run.effort}
-    </span>
+    <>
+      {run.automatic && (
+        <span className="chip text-claude bg-claude-bg" title="Started by PR Cockpit, not by a click. Settings has the switch.">
+          automatic
+        </span>
+      )}
+      {(run.model || run.effort) && (
+        <span className="text-xs text-fg-muted" title="Model and effort">
+          {modelLabel(run.model)} · {EFFORT_LABEL[run.effort ?? ''] ?? run.effort}
+        </span>
+      )}
+    </>
   );
 }
 

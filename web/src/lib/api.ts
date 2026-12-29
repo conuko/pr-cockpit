@@ -1,5 +1,6 @@
 import type { ClaudeChoice, ClaudeModelOption } from '../../../shared/claude';
 import type {
+  AutoStatus,
   ChatMessage,
   CiAnalysisEntry,
   ClaudeRun,
@@ -96,6 +97,7 @@ export const api = {
   triage: (repo: string, n: number, patch: { pinned?: boolean; muted?: boolean; snooze?: { until: string | null } | null }) =>
     post(`${prPath(repo, n)}/triage`, patch),
   startCi: (repo: string, n: number, key: string, choice?: ClaudeChoice | null) => post<{ runId: string }>(`${prPath(repo, n)}/claude/ci`, { key, ...choice }),
+  autoStatus: () => get<AutoStatus>('/claude/auto'),
   spend: (days: number) => get<SpendReport>(`/claude/spend?days=${days}`),
   addDraft: (repo: string, n: number, d: Partial<Draft>) => post<Draft>(`${prPath(repo, n)}/drafts`, d),
   updateDraft: (repo: string, n: number, id: string, body: string) => put<Draft>(`${prPath(repo, n)}/drafts/${id}`, { body }),

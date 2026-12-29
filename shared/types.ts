@@ -115,6 +115,11 @@ export interface PrListItem {
   myThreads: MyThreadStats;
   viewerIsAuthor: boolean;
   requestedFromMe: boolean;
+  /** Requested by name, not only through a team. */
+  requestedDirectly: boolean;
+  headCommittedAt: string | null;
+  /** From someone with write access, on a branch of this repository. */
+  authorCanBeTrusted: boolean;
   myLastReview: { state: ReviewState; submittedAt: string; commitOid: string | null } | null;
   newCommitsSinceMyReview: number;
   mergeCommitsSinceMyReview: number;
@@ -125,9 +130,20 @@ export interface PrListItem {
   unread: boolean;
   seenAt: string | null;
   summary?: { oneLiner: string; risk: string } | null;
+  /** What Claude has ready for the current commit; null when nothing is. */
+  prepared?: Prepared | null;
   /** For PRs waiting on the viewer (needs review, re-review): since when. */
   waitingSince: string | null;
   triage: Triage;
+}
+
+export interface Prepared {
+  /** The review of the current commit, without dismissed and fixed findings. */
+  findings: { P0: number; P1: number; P2: number; P3: number } | null;
+  /** The re-review brief for the current commit. */
+  brief: { addressed: number; comments: number; newConcerns: number } | null;
+  /** Claude works on this PR right now (chat left out). */
+  running: boolean;
 }
 
 /** The viewer's own sorting of a PR in the inbox; kept locally, never sent to GitHub. */
@@ -358,6 +374,8 @@ export interface ClaudeRun {
   /** Model Claude ran with (its real name once started), null for the Claude Code default. */
   model: string | null;
   effort: string | null;
+  /** Started by the server (automatic reviews), not by a click. */
+  automatic: boolean;
 }
 
 export type Severity = 'P0' | 'P1' | 'P2' | 'P3';
@@ -381,8 +399,11 @@ export interface Finding {
   suggestedComment: string;
   /** Replacement code for lines startLine..line on the RIGHT side, posted as a GitHub suggestion. */
   suggestion: string | null;
-  /** accepted: drafted into the pending review; posted: submitted to GitHub with a review. */
-  status: 'open' | 'accepted' | 'dismissed' | 'posted';
+  /**
+   * accepted: drafted into the pending review; posted: submitted to GitHub with a review;
+   * fixed: a later review found the problem gone.
+   */
+  status: 'open' | 'accepted' | 'dismissed' | 'posted' | 'fixed';
 }
 
 export interface PrSummary {
@@ -419,6 +440,8 @@ export interface ReviewResult {
     suggestedComment: string;
     suggestion?: string | null;
   }[];
+  /** What became of the findings of earlier reviews that were still open. */
+  earlier?: { id: string; state: 'fixed' | 'open' | 'unclear'; line: number | null; startLine: number | null }[];
 }
 
 export interface CiAnalysis {
@@ -482,6 +505,36 @@ export interface Settings {
   /** Notify from the server through the operating system, so it works with no tab open. */
   nativeNotifications: boolean;
   savedFilters: { name: string; query: string }[];
+  /** Let the server prepare PRs that wait for the viewer: summary or brief, and a quick review. */
+  autoReview: boolean;
+  /** No automatic run starts once the day's automatic runs have cost this much. */
+  autoDailyLimitUsd: number;
+}
+
+export type AutoKind = 'summary' | 'rereview' | 'review';
+
+export interface AutoPr {
+  repo: string;
+  number: number;
+  title: string;
+}
+
+/** What automatic reviews are doing, for Settings. */
+export interface AutoStatus {
+  on: boolean;
+  spentTodayUsd: number;
+  limitUsd: number;
+  current: (AutoPr & { kind: AutoKind; runId: string }) | null;
+  /** Ready to run, in this order. */
+  queued: (AutoPr & { kind: AutoKind })[];
+  /** Will run later, and what they wait for. */
+  waiting: (AutoPr & { reason: string })[];
+  /** Will not run by themselves, and why. */
+  byHand: (AutoPr & { reason: string })[];
+  /** Why nothing starts right now although it is on: a pause, or Claude is signed out. */
+  stopped: { reason: string; until: string | null } | null;
+  /** When the inbox was last read for this; null until the first time. */
+  checkedAt: string | null;
 }
 
 export interface ClaudeStatus {

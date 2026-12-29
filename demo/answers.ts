@@ -106,6 +106,47 @@ The app was not started, so the checkout page itself was not tested.`,
   };
 }
 
+/** The review of storefront pull request 487, which Claude did on its own. */
+export const DELIVERY_REVIEW: ReviewResult = {
+  verdict: 'Needs changes',
+  summary: 'Small and well contained. The date is formatted in the time zone of the browser, which can show the wrong day.',
+  findings: [
+    {
+      severity: 'P2',
+      title: 'The delivery date can be a day off',
+      file: 'src/cart/delivery-label.ts',
+      line: 4,
+      startLine: null,
+      side: 'RIGHT',
+      symbol: 'deliveryLabel',
+      axis: 'correctness',
+      evidence: '`Intl.DateTimeFormat` uses the time zone of the browser. A date stored as midnight UTC is still the day before in New York.',
+      impact: 'Customers west of London see their order arriving a day early.',
+      recommendation: "Pass `timeZone: 'UTC'`.",
+      confidence: 'high',
+      suggestedComment: "The dates come as midnight UTC, so west of London this shows the day before. Could we format them with `timeZone: 'UTC'`?",
+      suggestion: "  const day = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(date);",
+    },
+    {
+      severity: 'P3',
+      title: '"Ships soon" is not translated',
+      file: 'src/cart/delivery-label.ts',
+      line: 3,
+      startLine: null,
+      side: 'RIGHT',
+      symbol: 'deliveryLabel',
+      axis: 'i18n',
+      evidence: 'The date follows `locale`, but both texts around it are fixed English.',
+      impact: 'Shops in other languages mix two languages in one line.',
+      recommendation: 'Take both texts from the translations.',
+      confidence: 'medium',
+      suggestedComment: 'Should "Ships soon" and "Arrives" come from the translations as well?',
+      suggestion: null,
+    },
+  ],
+  reportMarkdown: '',
+};
+
 export const CI: CiAnalysis = {
   verdict: 'caused_by_pr',
   summary: "The checkout test's mock API does not know the new /reservations route.",

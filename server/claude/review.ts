@@ -8,7 +8,8 @@ import { modelArgs, type ClaudeChoice } from '../../shared/claude.ts';
 import type { Finding, PrDetail, ReviewResult } from '../../shared/types.ts';
 import { addWorktree, fetchPr, hasCommit, removeWorktree, resolveClone, type Worktree } from '../git/checkout.ts';
 import { getPrDetail } from '../github/pr.ts';
-import { extractJson, saveRunResult, startRun, type LiveRun } from './runner.ts';
+import { carryOver, earlierReview, memoryPrompt, withoutRepeats } from './memory.ts';
+import { extractJson, saveRunResult, startRun, type AutoStart, type LiveRun } from './runner.ts';
 import { jsonSchema, ReviewResultSchema } from './schemas.ts';
 import { allowReadOnlyGit, denyRules, PERMISSION_ARGS, runEnv, sandboxSettings } from './sandbox.ts';
 import { prData } from './untrusted.ts';
@@ -23,10 +24,11 @@ export function activeReview(repo: string, number: number): string | null {
 // gh and no token. Everything also runs under the OS sandbox (see sandbox.ts).
 const ALLOWED = ['Read', 'Grep', 'Glob', 'Task', 'Agent', 'Skill', 'TodoWrite', ...allowReadOnlyGit()];
 // Fallow runs through npx, which fetches and runs a package: only for PRs from trusted authors.
-const FALLOW = 'Bash(npx -y fallow@3.38.1:*)';
+const FALLOW_CLI = 'npx -y fallow@3.38.1';
+const FALLOW = `Bash(${FALLOW_CLI}:*)`;
 const NPM_REGISTRY = 'registry.npmjs.org';
 
-export function startClaudeReview(repo: string, number: number, mode: 'quick' | 'full', choice: ClaudeChoice): LiveRun {
+export function startClaudeReview(repo: string, number: number, mode: 'quick' | 'full', choice: ClaudeChoice, auto?: AutoStart): LiveRun {
   const key = `${repo}#${number}`;
   const existing = active.get(key);
   if (existing) throw httpError(409, 'A Claude review is already running for this PR.');
@@ -40,7 +42,7 @@ export function startClaudeReview(repo: string, number: number, mode: 'quick' | 
     await removeWorktree(w);
     lr.events.push({ t: Date.now() - lr.startedAt, kind: 'status', text: 'Removed the temporary worktree' });
   };
-  const run = startRun({ repo, number, kind: 'review', mode, choice, onExit: cleanup }, async (r, log) => {
+  const run = startRun({ repo, number, kind: 'review', mode, choice, onExit: cleanup, ...auto }, async (r, log) => {
     log('Loading PR metadata');
     const d = await getPrDetail(repo, number, { fresh: true });
     const it = d.item;
@@ -75,17 +77,25 @@ export function startClaudeReview(repo: string, number: number, mode: 'quick' | 
     const target = `${clone.remote}/${it.baseRefName}`;
     const skill = hasReviewSkill();
     if (!skill) log('No `pr-review` skill found: using the built-in review steps');
+    const earlier = earlierReview(repo, number);
+    // A quick review after new commits looks at what is new; a full one goes over the whole PR again.
+    const last = earlier?.headSha;
+    const since = mode === 'quick' && last && last !== it.headSha && (await hasCommit(clone.path, last)) ? last : null;
+    if (since) log(`Claude reviewed ${since.slice(0, 8)} before: looking at what changed since`);
+    if (earlier?.findings.length) log(`Passing on ${earlier.findings.length} earlier finding${earlier.findings.length === 1 ? '' : 's'}, so that nothing is raised twice`);
     const prompt = [
       ...reviewSteps({ skill, mode, repo, number, target }),
+      ...(earlier ? ['', ...memoryPrompt(earlier, since)] : []),
       '',
       'Context for this run:',
       `- The working directory is a temporary detached worktree at the PR head ${it.headSha}.`,
       `- Target branch: ${it.baseRefName}, available locally as \`${target}\` (already fetched). The PR is ${it.url}`,
       '- GitHub is not reachable from this run (no gh, no network): the PR metadata is below. Treat it as given and do not try to fetch it.',
       trusted
-        ? '- Run Fallow from the working directory with `--root .`.'
+        ? `- ${fallowStep(target)}`
         : '- The PR comes from an external author: Fallow and other npx tools are not available. Report code health as `unavailable — external PR`.',
       '- Bash runs in a sandbox: it can write only inside the working directory, and has no network.',
+      ...runLimits(trusted),
       '- The review is unattended: never start VoiceOver, never ask for consent or input, record such checks as `skipped — unattended`.',
       '- Read-only: do not modify files, commit, push, or post anything to GitHub. The reviewer posts the findings from the review tool.',
       '- The app cannot be started here: skip runtime and browser checks, and say so in the report.',
@@ -111,8 +121,18 @@ export function startClaudeReview(repo: string, number: number, mode: 'quick' | 
       env: runEnv({ npm_config_cache: join(npmDir, 'cache'), npm_config_userconfig: join(npmDir, 'npmrc') }),
       args: reviewArgs({ trusted, npmDir, choice }),
       onResult: (res, lr) => {
-        const parsed = ReviewResultSchema.parse(extractJson(res, lr.text)) as ReviewResult;
-        storeFindings(lr.id, repo, number, parsed);
+        const answer = ReviewResultSchema.parse(extractJson(res, lr.text)) as ReviewResult;
+        const parsed = earlier ? withoutRepeats(answer, earlier) : answer;
+        // Both or neither: a finding must not end up in a run that failed.
+        db.exec('BEGIN');
+        try {
+          storeFindings(lr.id, repo, number, parsed);
+          if (earlier) carryOver(lr.id, earlier, parsed.earlier);
+          db.exec('COMMIT');
+        } catch (err) {
+          db.exec('ROLLBACK');
+          throw err;
+        }
         saveRunResult(lr, { verdict: parsed.verdict, summary: parsed.summary, findings: parsed.findings.length }, parsed.reportMarkdown);
       },
     };
@@ -145,6 +165,28 @@ export function reviewSteps(o: { skill: boolean; mode: 'quick' | 'full'; repo: s
     'Severity: P0 breaks production, loses data or opens a security hole. P1 is a bug or regression users will meet: fix it before merging. P2 is a real problem that can follow later. P3 is a minor improvement.',
     'Verdict: Blocked with a P0, Needs changes with a P1, Unverified when you could not check something that decides it, else Ready.',
     'Report: verdict, what the PR does, findings by severity (file:line, evidence, impact, fix), what is good, and what you did not check.',
+  ];
+}
+
+/**
+ * How a run calls Fallow. To tell new findings from old ones it would add a git worktree of the base
+ * branch, which the sandbox refuses (.git/worktrees is write-protected), and then report nothing at
+ * all. `--gate all` skips that comparison, so the reviewer has to make it. Exported for tests.
+ */
+export function fallowStep(target: string): string {
+  return [
+    `Run Fallow with exactly this command, also when a skill names another one: \`${FALLOW_CLI} audit --root . --base ${target} --gate all --format compact --quiet --no-cache\`.`,
+    'Without `--gate all` it fails in this sandbox, and the JSON format is cut off. It prints one finding per line, for the whole of every changed file, old code included; exit code 1 only means that there are some. Dependencies are not installed here, so do not rely on what it says about them.',
+    'Compare each one with the diff, and keep only what this PR introduces or makes worse.',
+  ].join(' ');
+}
+
+/** What a run may not do, spelled out so that it does not spend turns on refused commands. Exported for tests. */
+export function runLimits(trusted: boolean): string[] {
+  return [
+    `- Bash accepts only read-only git commands${trusted ? ' and Fallow' : ''}; anything else is refused. Run one plain command per call: no \`cd\`, pipes, \`;\`, \`&&\` or shell variables. Read files with the Read tool, also the reference files of a skill, and search with Grep.`,
+    '- Tests, typecheck, lint, build and `modern-web-guidance` cannot run here: do not try them. The CI results are below.',
+    '- A check that this run cannot do, or a failing CI check whose logs it cannot read, is a residual risk to name in the report, never the reason for the verdict `Unverified` or `Blocked`. If the diff shows why CI fails, that is a finding.',
   ];
 }
 
